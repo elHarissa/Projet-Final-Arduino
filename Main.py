@@ -1,5 +1,5 @@
 from machine import Pin, I2C, ADC, PWM
-from time import sleep_ms, ticks_ms, ticks_diff
+from time import sleep_ms, ticks_ms, ticks_diff, time
 import random
 
 MAX_DUTY = 1023
@@ -25,7 +25,15 @@ i2c.writeto(ADDR, bytes([0xE4]))   # luminosité
 tiltsensor = 2
 tilt = Pin(Pin.board.D6, Pin.IN, Pin.PULL_UP)
 
-
+def play_tone(frequency, duration_ms):
+    if frequency == 0:
+        buzzer.duty(0) # Coupe le son en mettant le cycle de travail à 0
+    else:
+        buzzer.freq(frequency)   # Définit la note (fréquence en Hz)
+        buzzer.duty(512)         # Volume à 50% (512 sur un max de 1023)
+    
+    time.sleep_ms(duration_ms)   # Attend la fin de la note
+    buzzer.duty(0)       
 
 def show(rows):
     """Envoie les 8 lignes en une seule écriture I2C (pas de scintillement)."""
@@ -124,8 +132,11 @@ try:
         tiltValue = tilt.value()
         if tilt.value() == 0 and tiltValue != lastTilt:
             porte = "unlocked"
+            play_tone(440, 500)
+        time.sleep_ms(100)
         lastTilt = tiltValue
     print("vous avez debare la porte!")
+   
 
 except KeyboardInterrupt:
     pass
