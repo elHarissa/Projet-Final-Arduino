@@ -8,7 +8,7 @@ SEUIL_BAS, SEUIL_HAUT = 1200, 2900
 ADDR = 0x70
 
 # --- Passive Buzzer (indice de proximité) ---
-buzzer = Pin(Pin.board.D5, Pin.OUT)
+buzzer = PWM(Pin(8, Pin.OUT))
 
 # --- Joystick et Bouton ---
 adc_x = ADC(Pin.board.A6); adc_x.atten(ADC.ATTN_11DB)
@@ -25,15 +25,37 @@ i2c.writeto(ADDR, bytes([0xE4]))   # luminosité
 tiltsensor = 2
 tilt = Pin(Pin.board.D6, Pin.IN, Pin.PULL_UP)
 
+# --- Variables de gestion du son non-bloquant ---
+sound_start = 0
+sound_duration = 0
+sound_active = False
+
 def play_tone(frequency, duration_ms):
+    """Joue une note de manière bloquante (utile pour la fin du jeu)."""
     if frequency == 0:
-        buzzer.duty(0) # Coupe le son en mettant le cycle de travail à 0
+        buzzer.duty(0)
     else:
-        buzzer.freq(frequency)   # Définit la note (fréquence en Hz)
-        buzzer.duty(512)         # Volume à 50% (512 sur un max de 1023)
-    
-    time.sleep_ms(duration_ms)   # Attend la fin de la note
-    buzzer.duty(0)       
+        buzzer.freq(frequency)
+        buzzer.duty(512)
+    sleep_ms(duration_ms)
+    buzzer.duty(0)
+
+def start_tone_async(frequency, duration_ms):
+    """Démarre un son immédiatement sans bloquer le reste du programme."""
+    global sound_start, sound_duration, sound_active
+    if frequency > 0:
+        buzzer.freq(frequency)
+        buzzer.duty(512)
+        sound_start = ticks_ms()
+        sound_duration = duration_ms
+        sound_active = True
+
+def check_sound_timeout():
+    """Vérifie si le temps du son asynchrone est écoulé et coupe le buzzer."""
+    global sound_active
+    if sound_active and ticks_diff(ticks_ms(), sound_start) >= sound_duration:
+        buzzer.duty(0)
+        sound_active = False
 
 def show(rows):
     """Envoie les 8 lignes en une seule écriture I2C (pas de scintillement)."""
@@ -89,6 +111,9 @@ last_flash = ticks_ms()
 
 try:
     while index < 8:
+        # Vérification et coupure automatique du son en arrière-plan
+        check_sound_timeout()
+
         # Déplacement (un pas par poussée)
         d = lire_direction()
         if d != (0, 0) and d != last_dir:
@@ -100,7 +125,10 @@ try:
         if ticks_diff(ticks_ms(), last_flash) > 200:
             flash = not flash
             last_flash = ticks_ms()
-
+            if flash:
+                # Déclenche un bip très court (50 ms) non-bloquant lors du flash
+                start_tone_async(440, 50)
+          
         rows = trouvees[:]
         if flash:
             rows[cursor_y] |= 1 << cursor_x
@@ -118,27 +146,35 @@ try:
                 trouvees[index] = 1 << cursor_x
                 index += 1
                 print("Felicitations, vous avez trouve une partie de la cle !")
+                # Bip de confirmation de réussite (bloquant, volontaire ici)
+                play_tone(880, 150)
             else:
                 print("Dommage, cette lumiere ne fait pas partie de la cle.")
+                # Bip d'erreur (bloquant)
+                play_tone(220, 300)
         last_btn = cur_btn
-        sleep_ms(50)
+        sleep_ms(20) # Temps de boucle réduit pour un joystick hyper réactif
 
     show(trouvees)
     print("Felicitations, vous avez trouve la cle !")
     tiltValue = 1
     lastTilt = tilt.value()
     porte = "locked"
+    
     while porte != "unlocked":
         tiltValue = tilt.value()
-        if tilt.value() == 0 and tiltValue != lastTilt:
+        if tiltValue == 0 and tiltValue != lastTilt:
             porte = "unlocked"
-            play_tone(440, 500)
-        time.sleep_ms(100)
+            
+            play_tone(440, 500)  
+            sleep_ms(100) 
         lastTilt = tiltValue
+        sleep_ms(10)
+        
     print("vous avez debare la porte!")
-   
 
 except KeyboardInterrupt:
     pass
 finally:
+    buzzer.duty(0) # Assure l'extinction complète du son en quittant
     show([0] * 8)
