@@ -14,11 +14,16 @@ liste des composants:
 
 répartition des tâches:
 Laurent:
+
 -création du README
+
 -code les fonctions
 
+
 Arris:
+
 -conception du circuit
+
 -code le joystick
 
 diagram: 
