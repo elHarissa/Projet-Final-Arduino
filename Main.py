@@ -7,15 +7,12 @@ MAX_DIST = 14                   # distance de Manhattan max sur une grille 8x8
 SEUIL_BAS, SEUIL_HAUT = 1200, 2900
 ADDR = 0x70
 
-# --- LEDs (indice de proximité) ---
-led_r = PWM(Pin(Pin.board.A1), freq=1000)
-led_g = PWM(Pin(Pin.board.A2), freq=1000)   # à vérifier selon votre carte
-led_b = PWM(Pin(Pin.board.A3), freq=1000)
-led_b.duty(0)
+# --- Passive Buzzer (indice de proximité) ---
+buzzer = Pin(Pin.board.D5, Pin.OUT)
 
-# --- Joystick et bouton ---
-adc_x = ADC(Pin(13)); adc_x.atten(ADC.ATTN_11DB)
-adc_y = ADC(Pin(14)); adc_y.atten(ADC.ATTN_11DB)
+# --- Joystick et Bouton ---
+adc_x = ADC(Pin.board.A6); adc_x.atten(ADC.ATTN_11DB)
+adc_y = ADC(Pin.board.A7); adc_y.atten(ADC.ATTN_11DB)
 btn = Pin(5, Pin.IN, Pin.PULL_UP)
 
 # --- Matrice HT16K33 ---
@@ -23,6 +20,11 @@ i2c = I2C(0, scl=Pin(Pin.board.A5), sda=Pin(Pin.board.A4))
 i2c.writeto(ADDR, bytes([0x21]))   # oscillateur on
 i2c.writeto(ADDR, bytes([0x81]))   # affichage on
 i2c.writeto(ADDR, bytes([0xE4]))   # luminosité
+
+# --- Digital Tilt Sensor  ---
+tiltsensor = 2
+tilt = Pin(Pin.board.D6, Pin.IN, Pin.PULL_UP)
+
 
 
 def show(rows):
@@ -40,9 +42,7 @@ def definir_map():
 
 def set_indice(dist):
     """Plus on est proche, plus le vert est fort et le rouge faible."""
-    proche = 1 - min(dist, MAX_DIST) / MAX_DIST
-    led_g.duty(int(MAX_DUTY * proche))
-    led_r.duty(int(MAX_DUTY * (1 - proche)))
+    # proche = 1 - min(dist, MAX_DIST) / MAX_DIST
 
 
 def lire_direction():
@@ -70,8 +70,8 @@ index = 0                            # ligne actuellement recherchée
 cursor_x, cursor_y = 0, 0
 
 effacer_ecran()
-print("=== JEU : TROUVE LA CLÉ ===")
-print("Déplacez le joystick pour choisir une LED.")
+print("=== JEU : TROUVE LA CLE ===")
+print("Deplacez le joystick pour choisir une LED.")
 print("Cliquez sur le bouton pour valider.")
 
 last_btn = btn.value()
@@ -109,19 +109,25 @@ try:
             if cursor_x == secret[index] and cursor_y == index:
                 trouvees[index] = 1 << cursor_x
                 index += 1
-                print("Félicitations, vous avez trouvé une partie de la clé !")
+                print("Felicitations, vous avez trouve une partie de la cle !")
             else:
-                print("Dommage, cette lumière ne fait pas partie de la clé.")
+                print("Dommage, cette lumiere ne fait pas partie de la cle.")
         last_btn = cur_btn
-
         sleep_ms(50)
 
     show(trouvees)
-    effacer_ecran()
-    print("Félicitations, vous avez trouvé la clé !")
+    print("Felicitations, vous avez trouve la cle !")
+    tiltValue = 1
+    lastTilt = tilt.value()
+    porte = "locked"
+    while porte != "unlocked":
+        tiltValue = tilt.value()
+        if tilt.value() == 0 and tiltValue != lastTilt:
+            porte = "unlocked"
+        lastTilt = tiltValue
+    print("vous avez debare la porte!")
 
 except KeyboardInterrupt:
     pass
 finally:
-    led_r.deinit(); led_g.deinit(); led_b.deinit()
     show([0] * 8)
