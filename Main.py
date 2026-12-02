@@ -1,122 +1,127 @@
 from machine import Pin, I2C, ADC, PWM
-from time import sleep, ticks_ms
+from time import sleep_ms, ticks_ms, ticks_diff
 import random
 
-MAX_DUTY = 1023 
+MAX_DUTY = 1023
+MAX_DIST = 14                   # distance de Manhattan max sur une grille 8x8
+SEUIL_BAS, SEUIL_HAUT = 1200, 2900
+ADDR = 0x70
 
-led_r = PWM(Pin(Pin.board.A1, Pin.OUT))
-led_g = PWM(Pin(Pin.board.A3, Pin.OUT))
-led_b = PWM(Pin(Pin.board.A3, Pin.OUT))
+# --- LEDs (indice de proximité) ---
+led_r = PWM(Pin(Pin.board.A1), freq=1000)
+led_g = PWM(Pin(Pin.board.A2), freq=1000)   # à vérifier selon votre carte
+led_b = PWM(Pin(Pin.board.A3), freq=1000)
+led_b.duty(0)
 
-cursor_x = A6
-cursor_y = A7
-cursor_btn = D2
+# --- Joystick et bouton ---
+adc_x = ADC(Pin(13)); adc_x.atten(ADC.ATTN_11DB)
+adc_y = ADC(Pin(14)); adc_y.atten(ADC.ATTN_11DB)
+btn = Pin(5, Pin.IN, Pin.PULL_UP)
 
+# --- Matrice HT16K33 ---
 i2c = I2C(0, scl=Pin(Pin.board.A5), sda=Pin(Pin.board.A4))
-adresse_matrice = 0x70  
-
-i2c.writeto(adresse_matrice, bytes([0x21])) 
-i2c.writeto(adresse_matrice, bytes([0x81]))
-i2c.writeto(adresse_matrice, bytes([0xE4])) 
+i2c.writeto(ADDR, bytes([0x21]))   # oscillateur on
+i2c.writeto(ADDR, bytes([0x81]))   # affichage on
+i2c.writeto(ADDR, bytes([0xE4]))   # luminosité
 
 
-
-def defineMap(matrice):
-    nouvelle_map = []
-
-    for row in range(0, 16, 2):
-        led_position = random.randrange(0, 8)
-        valeur = 1 << led_position
-
-        matrice.writeto(adresse_matrice, bytes([row, valeur]))
-        nouvelle_map.append(led_position)
-    return nouvelle_map
-
-
-def set_white_brightness(brightness):
-    led.duty(int(min(MAX_DUTY, max(0, brightness * MAX_DUTY))))
-
-
-def fermeTout(matrice):
-    for row in range(0, 16, 2):
-        matrice.writeto(adresse_matrice, bytes([row, 0]))
-
-def allumeTout(matrice):
-    for row in range(0, 16, 2):
-        matrice.writeto(adresse_matrice, bytes([row, 0b11111111]))
-
-def afficherCurseur(matrice, x, y):
-    fermeTout(matrice)
-
-    valeur = 1 << x
-    matrice.writeto(adresse_matrice, bytes([y * 2, valeur]))
-
-def afficherMap(matrice, map_led):
+def show(rows):
+    """Envoie les 8 lignes en une seule écriture I2C (pas de scintillement)."""
+    buf = bytearray(17)            # buf[0] = adresse de départ (0)
     for y in range(8):
-        matrice.writeto(
-            adresse_matrice,
-            bytes([y * 2, map_led[y]])
-        )
-fermeTout(i2c)
+        buf[1 + 2 * y] = rows[y]
+    i2c.writeto(ADDR, buf)
 
 
-mappingSecret = defineMap(i2c)
-print(mappingSecret)
-index_lum_actuelle = 0
-MAX_VALUE_ADC = 4095
+def definir_map():
+    # une LED secrète par ligne : position de colonne 0..7
+    return [random.randrange(8) for _ in range(8)]
 
-print("\033[2J\033[H", end="") 
+
+def set_indice(dist):
+    """Plus on est proche, plus le vert est fort et le rouge faible."""
+    proche = 1 - min(dist, MAX_DIST) / MAX_DIST
+    led_g.duty(int(MAX_DUTY * proche))
+    led_r.duty(int(MAX_DUTY * (1 - proche)))
+
+
+def lire_direction():
+    x, y = adc_x.read(), adc_y.read()
+    dx = 1 if x > SEUIL_HAUT else -1 if x < SEUIL_BAS else 0
+    dy = 1 if y > SEUIL_HAUT else -1 if y < SEUIL_BAS else 0
+    # une seule direction à la fois : la plus forte
+    if dx and dy:
+        if abs(x - 2048) > abs(y - 2048):
+            dy = 0
+        else:
+            dx = 0
+    return dx, dy   # inversez les signes si les axes sont à l'envers
+
+
+def effacer_ecran():
+    print("\033[2J\033[H", end="")
+
+
+# --- Initialisation du jeu ---
+secret = definir_map()
+print(secret)                        # à retirer pour jouer vraiment
+trouvees = [0] * 8                   # LEDs déjà découvertes (bitmask par ligne)
+index = 0                            # ligne actuellement recherchée
+cursor_x, cursor_y = 0, 0
+
+effacer_ecran()
 print("=== JEU : TROUVE LA CLÉ ===")
-print("Tournez le potentiometre pour choisir la lumière a allumer .")
-print("clicker sur le bouton pour valider.")
+print("Déplacez le joystick pour choisir une LED.")
+print("Cliquez sur le bouton pour valider.")
 
-flash_toggle = False
-cursor_x = 0
-cursor_y = 0
+last_btn = btn.value()
+last_dir = (0, 0)
+flash = False
+last_flash = ticks_ms()
 
-cur_btn_state = btn.value()
-last_btn_state = cur_btn_state
-
-fermeTout(i2c)
-lastFlash = ticks_ms()
 try:
-    while currentMapping != mappingSecret:
+    while index < 8:
+        # Déplacement (un pas par poussée)
+        d = lire_direction()
+        if d != (0, 0) and d != last_dir:
+            cursor_x = max(0, min(7, cursor_x + d[0]))
+            cursor_y = max(0, min(7, cursor_y + d[1]))
+        last_dir = d
 
-        if joystick_droite:
-            cursor_x = min(7, cursor_x + 1)
+        # Clignotement du curseur
+        if ticks_diff(ticks_ms(), last_flash) > 200:
+            flash = not flash
+            last_flash = ticks_ms()
 
-        elif joystick_gauche:
-            cursor_x = max(0, cursor_x - 1)
+        rows = trouvees[:]
+        if flash:
+            rows[cursor_y] |= 1 << cursor_x
+        show(rows)
 
-        elif joystick_haut:
-            cursor_y = max(0, cursor_y - 1)
+        # Indice lumineux : distance à la LED recherchée (ligne `index`)
+        dist = abs(cursor_x - secret[index]) + abs(cursor_y - index)
+        set_indice(dist)
 
-        elif joystick_bas:
-            cursor_y = min(7, cursor_y + 1)
-
-        afficherCurseur(i2c, cursor_x, cursor_y)
-
-        cur_btn_state = btn.value()
-        led.duty(int(max(0, min(MAX_DUTY, MAX_DUTY * (1- distLum / 26)))))
-
-
-
-        if cur_btn_state != last_btn_state and cur_btn_state == 0:
-            
-            if cursor_x == cle_secreteprint("Bonne LED!")
-                index_lum_actuelle += 1
-                print("\033[2J\033[H", end="") 
-                print(f"Felicitation, vous avez trouvé une partie de la clé")
+        # Validation
+        cur_btn = btn.value()
+        if last_btn != cur_btn and cur_btn == 0:
+            effacer_ecran()
+            if cursor_x == secret[index] and cursor_y == index:
+                trouvees[index] = 1 << cursor_x
+                index += 1
+                print("Félicitations, vous avez trouvé une partie de la clé !")
             else:
-                print("\033[2J\033[H", end="")
-                print(f"Dommage, cettte lumière ne fait pas parti de la clé")
+                print("Dommage, cette lumière ne fait pas partie de la clé.")
+        last_btn = cur_btn
 
-        last_btn_state = cur_btn_state
-        sleep(0.05)
-    print("\033[2J\033[H", end="") 
-    print(f"Felicitation, vous avez trouver la clé")
+        sleep_ms(50)
+
+    show(trouvees)
+    effacer_ecran()
+    print("Félicitations, vous avez trouvé la clé !")
+
 except KeyboardInterrupt:
-    led.duty(0)
-    led.deinit()
-
-    fermeTout(i2c)
+    pass
+finally:
+    led_r.deinit(); led_g.deinit(); led_b.deinit()
+    show([0] * 8)
